@@ -1,0 +1,70 @@
+name: Build Yasmin APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: yasmin-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle with cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+          cache-read-only: false
+
+      - name: Accept Android SDK licenses & install API 35
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Build Debug APK
+        run: |
+          gradle --no-daemon --parallel --build-cache :app:assembleDebug --stacktrace
+
+      - name: Prepare APK artifact
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+          cp app/build/outputs/apk/debug/app-debug.apk YASMIN-AI-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YASMIN-AI-apk
+          path: YASMIN-AI-debug.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release with Direct APK Link
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: YASMIN AI Debug APK (Build #${{ github.run_number }})
+          body: |
+            Automated Android Debug APK build for **YASMIN AI** (`minSdk 26`, `targetSdk 35`).
+            Download `YASMIN-AI-debug.apk` below to install directly on your Android phone.
+          files: YASMIN-AI-debug.apk
+          make_latest: "true"
