@@ -305,8 +305,10 @@ class YasminAccessibilityService : AccessibilityService() {
     fun visibleText(max: Int): String {
         val root = root() ?: return ""
         val sb = StringBuilder()
+        var visited = 0
         fun walk(n: AccessibilityNodeInfo) {
-            if (sb.length >= max) return
+            if (sb.length >= max || visited >= 600) return
+            visited++
             if (n.isVisibleToUser && !n.isPassword) {
                 val t = n.text?.toString()
                 if (!t.isNullOrBlank()) sb.append(t).append('\n')
@@ -344,8 +346,10 @@ class YasminAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val sb = StringBuilder("screen=${dm.widthPixels}x${dm.heightPixels} app=${root.packageName}\n")
         var count = 0
+        var visited = 0
         fun walk(n: AccessibilityNodeInfo) {
-            if (count >= max) return
+            if (count >= max || visited >= 600) return
+            visited++
             val label = (n.text ?: n.contentDescription ?: n.hintText)?.toString()?.replace("\n", " ")?.take(100)
             if (n.isVisibleToUser && (label != null || n.isClickable || n.isEditable)) {
                 val r = Rect(); n.getBoundsInScreen(r)

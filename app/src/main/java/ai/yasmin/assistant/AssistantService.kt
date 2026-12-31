@@ -138,10 +138,20 @@ class AssistantService : Service(), GeminiLive.Callback {
                 val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("data", Intent::class.java)
                            else @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>("data")
                 if (data != null) {
-                    fg(true)
-                    val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
-                    ScreenCapture.startProjection(this, mp)
-                    AppState.add("Screen capture allowed")
+                    val fgOk = runCatching { fg(true) }.isSuccess
+                    if (fgOk) {
+                        val mp = runCatching {
+                            getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+                        }.getOrNull()
+                        if (mp != null) {
+                            ScreenCapture.startProjection(this, mp)
+                            AppState.add("Screen capture allowed")
+                        } else {
+                            AppState.add("Screen capture unavailable (consent expired)")
+                        }
+                    } else {
+                        AppState.add("Screen capture blocked by Android")
+                    }
                 }
             }
             else -> {
@@ -259,17 +269,34 @@ class AssistantService : Service(), GeminiLive.Callback {
         }
     }
 
+    private var micRetryUsed = false
+
     /** Mic + speaker. The mic only sends once the session is ready (GeminiLive.sendAudio ignores audio before that). */
     private fun startAudio() {
         audio?.stop(); audio = null
-        val a = AudioIO(this) { b ->
-            val l = live
-            if (l != null && l.ready && !AppState.muted.value && mode.isActive) {   // v2.21: nothing is sent while sleeping
-                l.sendAudio(b)
-                vid?.push(b, audio?.isPlaying() == true)   // same audio, checked on the phone: is this the Owner?
-                watchDeaf(b.size)
-            }
-        }
+        val a = AudioIO(
+            ctx = this,
+            onMic = { b ->
+                val l = live
+                if (l != null && l.ready && !AppState.muted.value && mode.isActive) {   // v2.21: nothing is sent while sleeping
+                    micRetryUsed = false
+                    l.sendAudio(b)
+                    vid?.push(b, audio?.isPlaying() == true)   // same audio, checked on the phone: is this the Owner?
+                    watchDeaf(b.size)
+                }
+            },
+            onMicError = {
+                if (running && mode.isActive && !micRetryUsed) {
+                    micRetryUsed = true
+                    main.postDelayed({
+                        if (running && mode.isActive) {
+                            AppState.add("Audio: recovering microphone…")
+                            startAudio()
+                        }
+                    }, 600L)
+                }
+            },
+        )
         try { a.start(); audio = a } catch (e: Exception) {
             try { a.stop() } catch (_: Exception) {}
             AppState.add("Audio: " + (e.message ?: e.javaClass.simpleName).take(100))
@@ -789,7 +816,7 @@ class AssistantService : Service(), GeminiLive.Callback {
         AppState.running.value = false
         AppState.level.value = 0f
         AppState.status.value = msg ?: "Stopped"
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 

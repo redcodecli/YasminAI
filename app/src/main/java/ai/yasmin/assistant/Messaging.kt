@@ -36,8 +36,15 @@ object Chat {
     // ---------- small node helpers ----------
     private fun rect(n: AccessibilityNodeInfo) = Rect().also { n.getBoundsInScreen(it) }
     private fun walk(n: AccessibilityNodeInfo, f: (AccessibilityNodeInfo) -> Unit) {
-        f(n)
-        for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, f) }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(n)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 600) {
+            val cur = queue.removeFirst()
+            visited++
+            f(cur)
+            for (i in 0 until cur.childCount) cur.getChild(i)?.let { queue.add(it) }
+        }
     }
     private fun norm(s: String) = s.replace(Regex("\\s+"), " ").trim()
     private fun digits(s: String) = s.filter { it.isDigit() }

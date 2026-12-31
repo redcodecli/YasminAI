@@ -15,7 +15,11 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Mic capture (16 kHz PCM) + speaker playback (24 kHz PCM), tuned for low latency and echo cancellation. */
-class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) {
+class AudioIO(
+    private val ctx: Context,
+    private val onMic: (ByteArray) -> Unit,
+    private val onMicError: ((String) -> Unit)? = null,
+) {
     @Volatile private var run = false
     private var rec: AudioRecord? = null
     @Volatile private var track: AudioTrack? = null
@@ -79,11 +83,17 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
             try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (_: Exception) {}
             val buf = ByteArray(640) // 20 ms chunks = lowest latency
             while (run) {
-                val n = r.read(buf, 0, buf.size)
+                val n = try { r.read(buf, 0, buf.size) } catch (_: Exception) { AudioRecord.ERROR_INVALID_OPERATION }
                 if (n > 0) {
                     onMic(buf.copyOf(n))
                     AppState.level.value = rms(buf, n)
-                } else if (n < 0) break
+                } else if (n < 0) {
+                    if (run) {
+                        AppState.add("Audio: mic stream interrupted ($n)")
+                        onMicError?.invoke("mic error $n")
+                    }
+                    break
+                }
             }
         }
         thread(name = "yasmin-speaker", isDaemon = true) {

@@ -14,22 +14,50 @@ object Device {
     fun findContact(ctx: Context, q: String): JSONObject {
         if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
             return JSONObject().put("error", "Contacts permission is missing. Run setup_self (needs root) or ask the user to allow it.")
-        val out = JSONArray()
-        ctx.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER),
-            "${Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$q%"), null)?.use { c ->
-            while (c.moveToNext() && out.length() < 8)
-                out.put(JSONObject().put("name", c.getString(0)).put("number", c.getString(1)))
+        val query = q.trim()
+        val qLower = query.lowercase()
+        val rows = ArrayList<Pair<String, String>>()
+        runCatching {
+            ctx.contentResolver.query(
+                Phone.CONTENT_URI,
+                arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER),
+                "${Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$query%"),
+                "${Phone.DISPLAY_NAME} ASC",
+            )?.use { c ->
+                while (c.moveToNext() && rows.size < 60) {
+                    val name = c.getString(0).orEmpty()
+                    val num = c.getString(1).orEmpty()
+                    if (num.isNotBlank()) rows.add(name to num)
+                }
+            }
         }
+        val ranked = rows.sortedBy { (name, _) ->
+            val n = name.lowercase()
+            when {
+                n == qLower -> 0
+                n.startsWith(qLower) -> 1
+                else -> 2
+            }
+        }.take(8)
+        val out = JSONArray()
+        ranked.forEach { (name, num) -> out.put(JSONObject().put("name", name).put("number", num)) }
         return JSONObject().put("contacts", out)
     }
 
     fun sendSms(ctx: Context, number: String, text: String): JSONObject {
+        if (number.isBlank() || text.isBlank())
+            return JSONObject().put("ok", false).put("error", "Phone number or SMS text is empty.")
         if (ctx.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
             return JSONObject().put("error", "SMS permission is missing. Run setup_self (needs root) or ask the user to allow it.")
-        @Suppress("DEPRECATION")
-        val sm = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
-        sm.sendMultipartTextMessage(number, null, sm.divideMessage(text), null, null)
-        return JSONObject().put("ok", true).put("sent_to", number)
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val sm = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault() else SmsManager.getDefault()
+            sm.sendMultipartTextMessage(number, null, sm.divideMessage(text), null, null)
+            JSONObject().put("ok", true).put("sent_to", number)
+        }.getOrElse { e ->
+            JSONObject().put("ok", false).put("error", "SMS failed: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     private val RUNTIME = listOf("READ_CONTACTS", "WRITE_CONTACTS", "READ_CALL_LOG", "WRITE_CALL_LOG", "CALL_PHONE",
